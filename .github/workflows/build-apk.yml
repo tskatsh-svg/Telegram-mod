@@ -1,0 +1,55 @@
+name: Build Larp APK
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout this repo (patch lives here)
+        uses: actions/checkout@v4
+        with:
+          path: ci
+
+      - name: Checkout Telegram Android source
+        uses: actions/checkout@v4
+        with:
+          repository: DrKLO/Telegram
+          path: tg
+
+      - name: Apply Larp patch
+        working-directory: tg
+        run: git apply --whitespace=nowarn ../ci/larp.patch
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install SDK, NDK, CMake
+        run: |
+          yes | sdkmanager --licenses > /dev/null
+          sdkmanager "build-tools;36.0.0" "platforms;android-36" "platform-tools" "ndk;27.2.12479018" "cmake;3.22.1"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.13"
+
+      - name: Build debug-signed APK (all ABIs)
+        working-directory: tg
+        run: gradle :TMessagesProj_AppStandalone:assembleAfatDebug --no-daemon --stacktrace
+
+      - name: Collect APK
+        working-directory: tg
+        run: |
+          mkdir -p out
+          find TMessagesProj_AppStandalone/build/outputs/apk -name "*.apk" -exec cp {} out/larp.apk \;
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: larp-apk
+          path: tg/out/larp.apk
