@@ -8,21 +8,20 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout this repo (patch lives here)
+        uses: actions/checkout@v4
+        with:
+          path: ci
+
+      - name: Checkout Telegram Android source
+        uses: actions/checkout@v4
+        with:
+          repository: DrKLO/Telegram
+          path: tg
 
       - name: Apply Larp patch
-        run: git apply --whitespace=nowarn larp.patch
-
-      - name: Set own Telegram API credentials (optional)
-        env:
-          TG_API_ID: ${{ secrets.TG_API_ID }}
-          TG_API_HASH: ${{ secrets.TG_API_HASH }}
-        run: |
-          F=TMessagesProj/src/main/java/org/telegram/messenger/BuildVars.java
-          if [ -n "$TG_API_ID" ] && [ -n "$TG_API_HASH" ]; then
-            sed -i "s/public static int APP_ID = .*;/public static int APP_ID = ${TG_API_ID};/" $F
-            sed -i "s/public static String APP_HASH = .*;/public static String APP_HASH = \"${TG_API_HASH}\";/" $F
-          fi
+        working-directory: tg
+        run: git apply --whitespace=nowarn ../ci/larp.patch
 
       - uses: actions/setup-java@v4
         with:
@@ -41,15 +40,16 @@ jobs:
           gradle-version: "8.13"
 
       - name: Build debug-signed APK (all ABIs)
+        working-directory: tg
         run: gradle :TMessagesProj_AppStandalone:assembleAfatDebug --no-daemon --stacktrace
 
       - name: Collect APK
+        working-directory: tg
         run: |
           mkdir -p out
           find TMessagesProj_AppStandalone/build/outputs/apk -name "*.apk" -exec cp {} out/larp.apk \;
-          ls -la out
 
       - uses: actions/upload-artifact@v4
         with:
           name: larp-apk
-          path: out/larp.apk
+          path: tg/out/larp.apk
