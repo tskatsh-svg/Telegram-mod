@@ -1,0 +1,329 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/larp/LarpAutoReply.java b/TMessagesProj/src/main/java/org/telegram/larp/LarpAutoReply.java
+new file mode 100644
+index 0000000..967bf23
+--- /dev/null
++++ b/TMessagesProj/src/main/java/org/telegram/larp/LarpAutoReply.java
+@@ -0,0 +1,66 @@
++package org.telegram.larp;
++
++import org.telegram.messenger.AndroidUtilities;
++import org.telegram.messenger.DialogObject;
++import org.telegram.messenger.MessageObject;
++import org.telegram.messenger.MessagesController;
++import org.telegram.messenger.SendMessagesHelper;
++import org.telegram.messenger.UserConfig;
++import org.telegram.messenger.UserObject;
++import org.telegram.tgnet.TLRPC;
++
++import java.util.ArrayList;
++
++/**
++ * Auto-reply for incoming private messages.
++ * Rules: only 1:1 chats; never to bots / self / support / scam / fake / deleted users;
++ * only for fresh messages (not history); at most once per cooldown per account+chat.
++ */
++public class LarpAutoReply {
++
++    private static final long MAX_MESSAGE_AGE_MS = 2 * 60_000L;
++
++    public static void process(int account, long dialogId, ArrayList<MessageObject> messages) {
++        if (!LarpPrefs.autoReplyEnabled() || messages == null || messages.isEmpty()) {
++            return;
++        }
++        if (!DialogObject.isUserDialog(dialogId)) {
++            return; // skip groups, channels, secret chats
++        }
++        TLRPC.User user = MessagesController.getInstance(account).getUser(dialogId);
++        long selfId = UserConfig.getInstance(account).getClientUserId();
++        if (user == null || user.id == selfId || UserObject.isUserSelf(user) || UserObject.isBot(user)
++                || user.support || user.deleted || user.scam || user.fake) {
++            return;
++        }
++        long now = System.currentTimeMillis();
++        boolean hasFreshIncoming = false;
++        for (MessageObject m : messages) {
++            if (m.isOut() || m.messageOwner == null || m.messageOwner.action != null || m.messageOwner.from_scheduled) {
++                continue;
++            }
++            if (m.messageOwner.date * 1000L >= now - MAX_MESSAGE_AGE_MS) {
++                hasFreshIncoming = true;
++                break;
++            }
++        }
++        if (!hasFreshIncoming) {
++            return;
++        }
++        String text = LarpPrefs.autoReplyText();
++        if (text == null || text.trim().isEmpty()) {
++            return;
++        }
++        long cooldownMs = LarpPrefs.autoReplyCooldownMinutes() * 60_000L;
++        synchronized (LarpAutoReply.class) {
++            if (now - LarpPrefs.lastReplyAt(account, dialogId) < cooldownMs) {
++                return;
++            }
++            LarpPrefs.markReplied(account, dialogId);
++        }
++        final String reply = text;
++        // Deferred: never send in the middle of processing an incoming update.
++        AndroidUtilities.runOnUIThread(() ->
++                SendMessagesHelper.getInstance(account).sendMessage(SendMessagesHelper.SendMessageParams.of(reply, dialogId)));
++    }
++}
+diff --git a/TMessagesProj/src/main/java/org/telegram/larp/LarpPrefs.java b/TMessagesProj/src/main/java/org/telegram/larp/LarpPrefs.java
+new file mode 100644
+index 0000000..ba92eab
+--- /dev/null
++++ b/TMessagesProj/src/main/java/org/telegram/larp/LarpPrefs.java
+@@ -0,0 +1,55 @@
++package org.telegram.larp;
++
++import android.content.Context;
++import android.content.SharedPreferences;
++
++import org.telegram.messenger.ApplicationLoader;
++
++/** Local-only settings storage for the Larp feature set. Nothing here touches the network. */
++public class LarpPrefs {
++
++    public static final int MAX_AUTOREPLY_LENGTH = 500;
++
++    private static SharedPreferences prefs() {
++        return ApplicationLoader.applicationContext.getSharedPreferences("larp_prefs", Context.MODE_PRIVATE);
++    }
++
++    public static boolean autoReplyEnabled() {
++        return prefs().getBoolean("autoreply.enabled", false);
++    }
++
++    public static void setAutoReplyEnabled(boolean value) {
++        prefs().edit().putBoolean("autoreply.enabled", value).apply();
++    }
++
++    public static String autoReplyText() {
++        return prefs().getString("autoreply.text", "Сейчас не могу ответить, напишу позже.");
++    }
++
++    public static void setAutoReplyText(String text) {
++        if (text == null) {
++            text = "";
++        }
++        if (text.length() > MAX_AUTOREPLY_LENGTH) {
++            text = text.substring(0, MAX_AUTOREPLY_LENGTH);
++        }
++        prefs().edit().putString("autoreply.text", text).apply();
++    }
++
++    /** Minimum minutes between auto-replies to the same chat. */
++    public static int autoReplyCooldownMinutes() {
++        return prefs().getInt("autoreply.cooldown", 60);
++    }
++
++    public static void setAutoReplyCooldownMinutes(int minutes) {
++        prefs().edit().putInt("autoreply.cooldown", Math.max(1, minutes)).apply();
++    }
++
++    public static long lastReplyAt(int account, long dialogId) {
++        return prefs().getLong("autoreply.last." + account + "." + dialogId, 0L);
++    }
++
++    public static void markReplied(int account, long dialogId) {
++        prefs().edit().putLong("autoreply.last." + account + "." + dialogId, System.currentTimeMillis()).apply();
++    }
++}
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/MessagesController.java b/TMessagesProj/src/main/java/org/telegram/messenger/MessagesController.java
+index 053a168..3e5c7e3 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/MessagesController.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/MessagesController.java
+@@ -22228,6 +22228,10 @@ public class MessagesController extends BaseController implements NotificationCe
+         final boolean quickReplies = mode == ChatActivity.MODE_QUICK_REPLIES;
+         final boolean welcomeMessages = mode == ChatActivity.MODE_WELCOME_MESSAGES;
+ 
++        if (mode == ChatActivity.MODE_DEFAULT) {
++            org.telegram.larp.LarpAutoReply.process(currentAccount, dialogId, messages);
++        }
++
+         boolean isEncryptedChat = DialogObject.isEncryptedDialog(dialogId);
+         MessageObject lastMessage = null;
+         long channelId = 0;
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/LarpSettingsActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/LarpSettingsActivity.java
+new file mode 100644
+index 0000000..0a1092f
+--- /dev/null
++++ b/TMessagesProj/src/main/java/org/telegram/ui/LarpSettingsActivity.java
+@@ -0,0 +1,108 @@
++package org.telegram.ui;
++
++import android.content.Context;
++import android.text.InputType;
++import android.view.View;
++import android.widget.EditText;
++import android.widget.FrameLayout;
++
++import org.telegram.larp.LarpPrefs;
++import org.telegram.messenger.AndroidUtilities;
++import org.telegram.ui.ActionBar.AlertDialog;
++import org.telegram.ui.Components.UItem;
++import org.telegram.ui.Components.UniversalAdapter;
++import org.telegram.ui.Components.UniversalFragment;
++
++import java.util.ArrayList;
++
++/** Stage 2: "Larp" settings screen. All values are stored locally (see LarpPrefs). */
++public class LarpSettingsActivity extends UniversalFragment {
++
++    private static final int ID_AUTOREPLY_SWITCH = 1;
++    private static final int ID_AUTOREPLY_TEXT = 2;
++    private static final int ID_AUTOREPLY_COOLDOWN = 3;
++
++    private static final int[] COOLDOWNS = {15, 60, 180, 720};
++
++    @Override
++    protected CharSequence getTitle() {
++        return "Larp";
++    }
++
++    @Override
++    protected void fillItems(ArrayList<UItem> items, UniversalAdapter adapter) {
++        items.add(UItem.asHeader("Автоответ"));
++        items.add(UItem.asSwitch(ID_AUTOREPLY_SWITCH, "Включить автоответ").setChecked(LarpPrefs.autoReplyEnabled()));
++        items.add(UItem.asButton(ID_AUTOREPLY_TEXT, "Текст ответа", LarpPrefs.autoReplyText()));
++        items.add(UItem.asButton(ID_AUTOREPLY_COOLDOWN, "Пауза между ответами", formatMinutes(LarpPrefs.autoReplyCooldownMinutes())));
++        items.add(UItem.asShadow("Отвечает только в личных чатах, не отвечает ботам и не чаще, чем раз в выбранную паузу на один чат. Всё хранится только на этом устройстве."));
++    }
++
++    @Override
++    protected void onClick(UItem item, View view, int position, float x, float y) {
++        switch (item.id) {
++            case ID_AUTOREPLY_SWITCH:
++                LarpPrefs.setAutoReplyEnabled(!LarpPrefs.autoReplyEnabled());
++                break;
++            case ID_AUTOREPLY_TEXT:
++                showTextDialog();
++                return;
++            case ID_AUTOREPLY_COOLDOWN:
++                int current = LarpPrefs.autoReplyCooldownMinutes();
++                int next = COOLDOWNS[0];
++                for (int i = 0; i < COOLDOWNS.length; i++) {
++                    if (COOLDOWNS[i] > current) {
++                        next = COOLDOWNS[i];
++                        break;
++                    }
++                }
++                LarpPrefs.setAutoReplyCooldownMinutes(next);
++                break;
++            default:
++                return;
++        }
++        listView.adapter.update(true);
++    }
++
++    @Override
++    protected boolean onLongClick(UItem item, View view, int position, float x, float y) {
++        return false;
++    }
++
++    private void showTextDialog() {
++        if (getParentActivity() == null) {
++            return;
++        }
++        Context context = getParentActivity();
++        final EditText input = new EditText(context);
++        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
++        input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(LarpPrefs.MAX_AUTOREPLY_LENGTH)});
++        input.setText(LarpPrefs.autoReplyText());
++        input.setSelection(input.getText().length());
++        FrameLayout container = new FrameLayout(context);
++        container.setPadding(AndroidUtilities.dp(24), AndroidUtilities.dp(8), AndroidUtilities.dp(24), 0);
++        container.addView(input, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
++
++        AlertDialog.Builder builder = new AlertDialog.Builder(context);
++        builder.setTitle("Текст автоответа");
++        builder.setView(container);
++        builder.setPositiveButton("Сохранить", (dialog, which) -> {
++            String value = input.getText().toString().trim();
++            if (value.isEmpty()) {
++                android.widget.Toast.makeText(context, "Текст не может быть пустым", android.widget.Toast.LENGTH_SHORT).show();
++                return;
++            }
++            LarpPrefs.setAutoReplyText(value);
++            listView.adapter.update(true);
++        });
++        builder.setNegativeButton("Отмена", null);
++        showDialog(builder.create());
++    }
++
++    private static String formatMinutes(int minutes) {
++        if (minutes % 60 == 0) {
++            return (minutes / 60) + " ч";
++        }
++        return minutes + " мин";
++    }
++}
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/ProfileActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/ProfileActivity.java
+index 243c319..4508c9f 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/ProfileActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/ProfileActivity.java
+@@ -642,6 +642,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
+     private int settingsSectionRow2;
+     private int notificationRow;
+     private int languageRow;
++    private int larpRow;
+     private int privacyRow;
+     private int dataRow;
+     private int chatRow;
+@@ -4532,6 +4533,8 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
+                 presentFragment(new StickersActivity(MediaDataController.TYPE_IMAGE, null));
+             } else if (position == liteModeRow) {
+                 presentFragment(new LiteModeSettingsActivity());
++            } else if (position == larpRow) {
++                presentFragment(new LarpSettingsActivity());
+             } else if (position == devicesRow) {
+                 presentFragment(new SessionsActivity(0));
+             } else if (position == questionRow) {
+@@ -10858,6 +10861,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
+         settingsSectionRow2 = -1;
+         notificationRow = -1;
+         languageRow = -1;
++        larpRow = -1;
+         premiumRow = -1;
+         starsRow = -1;
+         tonRow = -1;
+@@ -11042,6 +11046,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
+                 }
+                 devicesRow = rowCount++;
+                 languageRow = rowCount++;
++                larpRow = rowCount++;
+                 devicesSectionRow = rowCount++;
+                 if (!getMessagesController().premiumFeaturesBlocked()) {
+                     premiumRow = rowCount++;
+@@ -14037,8 +14042,10 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
+                         textCell.setColors(-1, Theme.key_text_RedRegular);
+                         textCell.setColors(-1, Theme.key_text_RedRegular);
+                     } else if (position == languageRow) {
+-                        textCell.setTextAndValueAndIcon(LocaleController.getString(R.string.Language), LocaleController.getCurrentLanguageName(), false, R.drawable.msg2_language, false);
++                        textCell.setTextAndValueAndIcon(LocaleController.getString(R.string.Language), LocaleController.getCurrentLanguageName(), false, R.drawable.msg2_language, true);
+                         textCell.setImageLeft(23);
++                    } else if (position == larpRow) {
++                        textCell.setTextAndIcon("Larp", R.drawable.msg2_discussion, false);
+                     } else if (position == notificationRow) {
+                         textCell.setTextAndIcon(LocaleController.getString(R.string.NotificationsAndSounds), R.drawable.msg2_notifications, true);
+                     } else if (position == privacyRow) {
+@@ -14515,7 +14522,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
+             if (notificationRow != -1) {
+                 int position = holder.getAdapterPosition();
+                 return position == notificationRow || position == numberRow || position == privacyRow ||
+-                        position == languageRow || position == setUsernameRow || position == bioRow ||
++                        position == languageRow || position == larpRow || position == setUsernameRow || position == bioRow ||
+                         position == versionRow || position == dataRow || position == chatRow ||
+                         position == questionRow || position == devicesRow || position == filtersRow || position == stickersRow ||
+                         position == faqRow || position == policyRow || position == sendLogsRow || position == sendLastLogsRow ||
+@@ -14562,7 +14569,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
+                     position == subscribersRow || position == subscribersRequestsRow || position == administratorsRow || position == settingsRow || position == blockedUsersRow ||
+                     position == addMemberRow || position == joinRow || position == unblockRow ||
+                     position == sendMessageRow || position == notificationRow || position == privacyRow ||
+-                    position == languageRow || position == dataRow || position == chatRow ||
++                    position == languageRow || position == larpRow || position == dataRow || position == chatRow ||
+                     position == questionRow || position == devicesRow || position == filtersRow || position == stickersRow ||
+                     position == faqRow || position == policyRow || position == sendLogsRow || position == sendLastLogsRow ||
+                     position == clearLogsRow || position == switchBackendRow || position == setAvatarRow || position == addToGroupButtonRow || position == inviteToBotRow ||
