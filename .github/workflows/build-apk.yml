@@ -38,6 +38,12 @@ jobs:
           distribution: temurin
           java-version: 17
 
+      - name: Apply FrostGram name and icon
+        working-directory: tg
+        run: |
+          git apply --whitespace=nowarn ../ci/frost.patch
+          cp -r ../ci/frostgram-assets/. .
+
       - name: Install SDK, NDK, CMake
         run: |
           SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
