@@ -46,6 +46,10 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
+      - name: Remove options rejected by the Android Gradle plugin
+        working-directory: tg
+        run: sed -i '/android.defaults.buildfeatures.buildconfig/d' gradle.properties
+
       - name: Build debug-signed APK (all ABIs)
         working-directory: tg
         run: chmod +x gradlew && ./gradlew :TMessagesProj_AppStandalone:assembleAfatDebug --no-daemon --stacktrace
