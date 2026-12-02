@@ -13,11 +13,17 @@ jobs:
         with:
           path: ci
 
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL /usr/local/lib/node_modules || true
+          df -h /
+
       - name: Checkout Telegram Android source
         uses: actions/checkout@v4
         with:
           repository: DrKLO/Telegram
           path: tg
+          submodules: recursive
 
       - name: Apply Larp patch
         working-directory: tg
