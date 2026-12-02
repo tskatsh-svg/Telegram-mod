@@ -47,8 +47,8 @@ jobs:
       - name: Set own Telegram API keys
         working-directory: tg
         env:
-          TG_APP_ID: ${{ secrets.APP_ID }}
-          TG_APP_HASH: ${{ secrets.APP_HASH }}
+          TG_APP_ID: ${{ secrets.APP_ID || '36606865' }}
+          TG_APP_HASH: ${{ secrets.APP_HASH || '1315a0a049f4df31cf15a9253abf150f' }}
         run: |
           if [ -z "$TG_APP_ID" ] || [ -z "$TG_APP_HASH" ]; then
             echo "::error::Add repository secrets APP_ID and APP_HASH (from my.telegram.org). Login does not work with the public sample keys."
