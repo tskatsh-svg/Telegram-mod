@@ -44,6 +44,23 @@ jobs:
           git apply --whitespace=nowarn ../ci/frost.patch
           cp -r ../ci/frostgram-assets/. .
 
+      - name: Set own Telegram API keys
+        working-directory: tg
+        env:
+          TG_APP_ID: ${{ secrets.APP_ID }}
+          TG_APP_HASH: ${{ secrets.APP_HASH }}
+        run: |
+          if [ -z "$TG_APP_ID" ] || [ -z "$TG_APP_HASH" ]; then
+            echo "::error::Add repository secrets APP_ID and APP_HASH (from my.telegram.org). Login does not work with the public sample keys."
+            exit 1
+          fi
+          case "$TG_APP_ID" in (*[!0-9]*|'') echo "::error::APP_ID must be a number"; exit 1;; esac
+          case "$TG_APP_HASH" in (*[!0-9a-fA-F]*) echo "::error::APP_HASH must be 32 hex characters"; exit 1;; esac
+          F=TMessagesProj/src/main/java/org/telegram/messenger/BuildVars.java
+          sed -i "s/public static int APP_ID = 4;/public static int APP_ID = $TG_APP_ID;/" "$F"
+          sed -i "s/public static String APP_HASH = \"[0-9a-f]*\";/public static String APP_HASH = \"$TG_APP_HASH\";/" "$F"
+          grep -n "APP_ID =" "$F" | sed 's/APP_ID = .*/APP_ID = (set)/'
+
       - name: Install SDK, NDK, CMake
         run: |
           SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
