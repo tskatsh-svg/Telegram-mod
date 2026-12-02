@@ -23,6 +23,10 @@ jobs:
         working-directory: tg
         run: git apply --whitespace=nowarn ../ci/larp.patch
 
+      - name: Apply Winter patch (deleted messages, edit history, snow)
+        working-directory: tg
+        run: git apply --whitespace=nowarn ../ci/winter.patch
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin

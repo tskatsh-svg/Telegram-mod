@@ -1,0 +1,306 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/larp/LarpHistory.java b/TMessagesProj/src/main/java/org/telegram/larp/LarpHistory.java
+new file mode 100644
+index 0000000..6d0b6f2
+--- /dev/null
++++ b/TMessagesProj/src/main/java/org/telegram/larp/LarpHistory.java
+@@ -0,0 +1,137 @@
++package org.telegram.larp;
++
++import android.content.Context;
++import android.content.SharedPreferences;
++
++import androidx.collection.LongSparseArray;
++
++import org.telegram.messenger.ApplicationLoader;
++import org.telegram.messenger.MessageObject;
++
++import java.text.SimpleDateFormat;
++import java.util.ArrayList;
++import java.util.Date;
++import java.util.HashSet;
++import java.util.Locale;
++
++/**
++ * Local journal of messages deleted by the other side and of previous versions of edited messages.
++ * Stored only on this device, nothing is sent anywhere.
++ */
++public class LarpHistory {
++
++    private static final String FILE = "larp_history";
++    private static final String DELETED_KEY = "deleted";
++    private static final String SEP_ENTRY = "\u0001";
++    private static final String SEP_FIELD = "\u0002";
++    private static final int MAX_EDITS = 20;
++    private static final int MAX_TEXT = 4000;
++
++    private static HashSet<String> deleted;
++
++    private static SharedPreferences prefs() {
++        return ApplicationLoader.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE);
++    }
++
++    private static synchronized HashSet<String> deletedSet() {
++        if (deleted == null) {
++            deleted = new HashSet<>(prefs().getStringSet(DELETED_KEY, new HashSet<>()));
++        }
++        return deleted;
++    }
++
++    private static String deletedKey(int account, long channelId, int id) {
++        return account + "." + channelId + "." + id;
++    }
++
++    /** dialogs: key 0 = regular chats (ids are shared per account), key < 0 = channel (-channelId). */
++    public static synchronized void markDeleted(int account, LongSparseArray<ArrayList<Integer>> dialogs) {
++        HashSet<String> set = deletedSet();
++        for (int a = 0, size = dialogs.size(); a < size; a++) {
++            long key = dialogs.keyAt(a);
++            long channelId = key < 0 ? -key : 0;
++            ArrayList<Integer> ids = dialogs.valueAt(a);
++            for (int b = 0, n = ids.size(); b < n; b++) {
++                set.add(deletedKey(account, channelId, ids.get(b)));
++            }
++        }
++        prefs().edit().putStringSet(DELETED_KEY, new HashSet<>(set)).apply();
++    }
++
++    public static synchronized boolean isDeleted(int account, MessageObject message) {
++        if (message == null || message.messageOwner == null) {
++            return false;
++        }
++        HashSet<String> set = deletedSet();
++        if (set.isEmpty()) {
++            return false;
++        }
++        long channelId = message.messageOwner.peer_id != null ? message.messageOwner.peer_id.channel_id : 0;
++        return set.contains(deletedKey(account, channelId, message.getId()));
++    }
++
++    private static String editKey(int account, long dialogId, int id) {
++        return "e." + account + "." + dialogId + "." + id;
++    }
++
++    public static synchronized void addEdit(int account, long dialogId, int id, String oldText, int dateSeconds) {
++        if (oldText == null || oldText.isEmpty()) {
++            return;
++        }
++        if (oldText.length() > MAX_TEXT) {
++            oldText = oldText.substring(0, MAX_TEXT);
++        }
++        oldText = oldText.replace(SEP_ENTRY, " ").replace(SEP_FIELD, " ");
++        String key = editKey(account, dialogId, id);
++        String current = prefs().getString(key, "");
++        ArrayList<String> entries = new ArrayList<>();
++        if (!current.isEmpty()) {
++            for (String e : current.split(SEP_ENTRY)) {
++                entries.add(e);
++            }
++        }
++        entries.add(dateSeconds + SEP_FIELD + oldText);
++        while (entries.size() > MAX_EDITS) {
++            entries.remove(0);
++        }
++        StringBuilder sb = new StringBuilder();
++        for (int i = 0; i < entries.size(); i++) {
++            if (i > 0) {
++                sb.append(SEP_ENTRY);
++            }
++            sb.append(entries.get(i));
++        }
++        prefs().edit().putString(key, sb.toString()).apply();
++    }
++
++    public static boolean hasEdits(int account, MessageObject message) {
++        return message != null && prefs().contains(editKey(account, message.getDialogId(), message.getId()));
++    }
++
++    /** Previous versions, oldest first, as readable text. */
++    public static String editsText(int account, MessageObject message) {
++        String raw = prefs().getString(editKey(account, message.getDialogId(), message.getId()), "");
++        if (raw.isEmpty()) {
++            return "";
++        }
++        SimpleDateFormat fmt = new SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault());
++        StringBuilder sb = new StringBuilder();
++        String[] entries = raw.split(SEP_ENTRY);
++        for (int i = 0; i < entries.length; i++) {
++            String[] parts = entries[i].split(SEP_FIELD, 2);
++            if (parts.length < 2) {
++                continue;
++            }
++            long seconds = 0;
++            try {
++                seconds = Long.parseLong(parts[0]);
++            } catch (Exception ignore) {
++            }
++            if (sb.length() > 0) {
++                sb.append("\n\n");
++            }
++            sb.append("Версия ").append(i + 1).append(" (").append(fmt.format(new Date(seconds * 1000L))).append("):\n").append(parts[1]);
++        }
++        return sb.toString();
++    }
++}
+diff --git a/TMessagesProj/src/main/java/org/telegram/larp/LarpPrefs.java b/TMessagesProj/src/main/java/org/telegram/larp/LarpPrefs.java
+index ba92eab..2ed1936 100644
+--- a/TMessagesProj/src/main/java/org/telegram/larp/LarpPrefs.java
++++ b/TMessagesProj/src/main/java/org/telegram/larp/LarpPrefs.java
+@@ -14,6 +14,14 @@ public class LarpPrefs {
+         return ApplicationLoader.applicationContext.getSharedPreferences("larp_prefs", Context.MODE_PRIVATE);
+     }
+ 
++    public static boolean keepDeleted() {
++        return prefs().getBoolean("history.keepDeleted", true);
++    }
++
++    public static boolean trackEdits() {
++        return prefs().getBoolean("history.trackEdits", true);
++    }
++
+     public static boolean autoReplyEnabled() {
+         return prefs().getBoolean("autoreply.enabled", false);
+     }
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/MessagesController.java b/TMessagesProj/src/main/java/org/telegram/messenger/MessagesController.java
+index c8347d4..359ff54 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/MessagesController.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/MessagesController.java
+@@ -17976,6 +17976,11 @@ public class MessagesController extends BaseController implements NotificationCe
+ 
+ 
+         if (editingMessages != null) {
++            if (org.telegram.larp.LarpPrefs.trackEdits()) {
++                for (int b = 0, size = editingMessages.size(); b < size; b++) {
++                    getMessagesStorage().larpCaptureEdits(currentAccount, editingMessages.keyAt(b), editingMessages.valueAt(b));
++                }
++            }
+             for (int b = 0, size = editingMessages.size(); b < size; b++) {
+                 TLRPC.TL_messages_messages messagesRes = new TLRPC.TL_messages_messages();
+                 ArrayList<MessageObject> messageObjects = editingMessages.valueAt(b);
+@@ -19190,6 +19195,10 @@ public class MessagesController extends BaseController implements NotificationCe
+         LongSparseIntArray markAsReadMessagesOutboxFinal = markAsReadMessagesOutbox;
+         LongSparseArray<ArrayList<Integer>> markContentAsReadMessagesFinal = markContentAsReadMessages;
+         SparseIntArray markAsReadEncryptedFinal = markAsReadEncrypted;
++        if (deletedMessages != null && org.telegram.larp.LarpPrefs.keepDeleted()) {
++            org.telegram.larp.LarpHistory.markDeleted(currentAccount, deletedMessages);
++            deletedMessages = null;
++        }
+         LongSparseArray<ArrayList<Integer>> deletedMessagesFinal = deletedMessages;
+         LongSparseArray<ArrayList<Integer>> deletedQuickRepliesMessagesFinal = deletedQuickReplyMessages;
+         LongSparseArray<ArrayList<Integer>> scheduledDeletedMessagesFinal = scheduledDeletedMessages;
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/MessagesStorage.java b/TMessagesProj/src/main/java/org/telegram/messenger/MessagesStorage.java
+index 6e080ea..51e253d 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/MessagesStorage.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/MessagesStorage.java
+@@ -8152,6 +8152,32 @@ public class MessagesStorage extends BaseController {
+         return result[0];
+     }
+ 
++    /** Saves previous text of edited messages. Runs on the storage queue, before the new version is written. */
++    public void larpCaptureEdits(int account, long dialogId, ArrayList<MessageObject> newMessages) {
++        final ArrayList<Integer> ids = new ArrayList<>();
++        final ArrayList<String> newTexts = new ArrayList<>();
++        for (int a = 0, size = newMessages.size(); a < size; a++) {
++            MessageObject object = newMessages.get(a);
++            if (object == null || object.messageOwner == null) {
++                continue;
++            }
++            ids.add(object.getId());
++            newTexts.add(object.messageOwner.message == null ? "" : object.messageOwner.message);
++        }
++        storageQueue.postRunnable(() -> {
++            for (int a = 0; a < ids.size(); a++) {
++                try {
++                    TLRPC.Message old = getMessageInternal(dialogId, ids.get(a));
++                    if (old != null && old.message != null && !old.message.isEmpty() && !old.message.equals(newTexts.get(a))) {
++                        org.telegram.larp.LarpHistory.addEdit(account, dialogId, ids.get(a), old.message, old.edit_date != 0 ? old.edit_date : old.date);
++                    }
++                } catch (Exception e) {
++                    FileLog.e(e);
++                }
++            }
++        });
++    }
++
+     public TLRPC.Message getMessage(long dialogId, long msgId) {
+         CountDownLatch countDownLatch = new CountDownLatch(1);
+         AtomicReference<TLRPC.Message> ref = new AtomicReference<>();
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/ActionBar/Theme.java b/TMessagesProj/src/main/java/org/telegram/ui/ActionBar/Theme.java
+index 43d062e..ff0dc6d 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/ActionBar/Theme.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/ActionBar/Theme.java
+@@ -4229,7 +4229,7 @@ public class Theme {
+     }
+ 
+     public static boolean canStartHolidayAnimation() {
+-        return canStartHolidayAnimation;
++        return true;
+     }
+ 
+     public static int getEventType() {
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageCell.java b/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageCell.java
+index 0d35536..b08c57c 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageCell.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageCell.java
+@@ -15694,6 +15694,9 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
+             }
+         }
+         timeString = timeString(currentMessageObject, messageObject, edited, currentMessagesGroup != null ? currentMessagesGroup.getMaxEditDate() : messageObject.messageOwner.edit_date);
++        if (org.telegram.larp.LarpHistory.isDeleted(currentAccount, messageObject)) {
++            timeString = "\uD83D\uDDD1 удалено, " + timeString;
++        }
+         if (currentMessageObject.messageOwner.video_processing_pending) {
+             timeString = formatString(R.string.ScheduledTimeApprox, timeString);
+         }
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
+index 92b6b0e..dbf7430 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
+@@ -1301,6 +1301,7 @@ public class ChatActivity extends BaseFragment implements
+     public final static int OPTION_SEND_MONEY = 117;
+     public final static int OPTION_STOP_LIVE_LOCATION = 118;
+     public final static int OPTION_GIFT_ONCHAIN_OFFER_DECLINE = 119;
++    public final static int OPTION_LARP_HISTORY = 120;
+ 
+     private final static int[] allowedNotificationsDuringChatListAnimations = new int[]{
+             NotificationCenter.messagesRead,
+@@ -34980,6 +34981,16 @@ public class ChatActivity extends BaseFragment implements
+                 presentFragment(fragment);
+                 break;
+             }
++            case OPTION_LARP_HISTORY: {
++                if (getParentActivity() != null) {
++                    AlertDialog.Builder larpBuilder = new AlertDialog.Builder(getParentActivity(), themeDelegate);
++                    larpBuilder.setTitle("История правок");
++                    larpBuilder.setMessage(org.telegram.larp.LarpHistory.editsText(currentAccount, selectedObject));
++                    larpBuilder.setPositiveButton(LocaleController.getString(R.string.OK), null);
++                    showDialog(larpBuilder.create());
++                }
++                break;
++            }
+             case OPTION_COPY: {
+                 final TL_iv.RichMessage copyRichMessage = selectedObject.messageOwner != null ? selectedObject.messageOwner.rich_message : null;
+                 if (selectedObject.isDice()) {
+@@ -47378,6 +47389,11 @@ public class ChatActivity extends BaseFragment implements
+                     options.add(OPTION_COPY);
+                     icons.add(R.drawable.msg_copy);
+                 }
++                if (org.telegram.larp.LarpHistory.hasEdits(currentAccount, selectedObject)) {
++                    items.add("История правок");
++                    options.add(OPTION_LARP_HISTORY);
++                    icons.add(R.drawable.msg_edit);
++                }
+                 if (!isThreadChat() && chatMode != MODE_SCHEDULED && currentChat != null && primaryMessage != null && (currentChat.has_link || primaryMessage.hasReplies()) && currentChat.megagroup && primaryMessage.canViewThread()) {
+                     if (primaryMessage.hasReplies()) {
+                         items.add(LocaleController.formatPluralString("ViewReplies", primaryMessage.getRepliesCount()));
+@@ -47706,6 +47722,11 @@ public class ChatActivity extends BaseFragment implements
+                     options.add(OPTION_COPY);
+                     icons.add(R.drawable.msg_copy);
+                 }
++                if (org.telegram.larp.LarpHistory.hasEdits(currentAccount, selectedObject)) {
++                    items.add("История правок");
++                    options.add(OPTION_LARP_HISTORY);
++                    icons.add(R.drawable.msg_edit);
++                }
+                 if (!isThreadChat() && chatMode != MODE_SCHEDULED && currentChat != null && primaryMessage != null && (currentChat.has_link || primaryMessage.hasReplies()) && currentChat.megagroup && primaryMessage.canViewThread()) {
+                     if (primaryMessage.hasReplies()) {
+                         items.add(LocaleController.formatPluralString("ViewReplies", primaryMessage.getRepliesCount()));
