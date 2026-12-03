@@ -48,6 +48,10 @@ jobs:
         working-directory: tg
         run: git apply --whitespace=nowarn ../ci/collection.patch
 
+      - name: Add FrostGram entry to the Settings tab
+        working-directory: tg
+        run: git apply --whitespace=nowarn ../ci/settings-entry.patch
+
       - name: Set own Telegram API keys
         working-directory: tg
         env:
