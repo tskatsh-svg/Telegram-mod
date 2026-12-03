@@ -44,6 +44,10 @@ jobs:
           git apply --whitespace=nowarn ../ci/frost.patch
           cp -r ../ci/frostgram-assets/. .
 
+      - name: Apply FrostGram collection (advent calendar and shop)
+        working-directory: tg
+        run: git apply --whitespace=nowarn ../ci/collection.patch
+
       - name: Set own Telegram API keys
         working-directory: tg
         env:

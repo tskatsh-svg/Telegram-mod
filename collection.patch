@@ -1,0 +1,289 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/larp/LarpCollection.java b/TMessagesProj/src/main/java/org/telegram/larp/LarpCollection.java
+new file mode 100644
+index 0000000..7dff4cb
+--- /dev/null
++++ b/TMessagesProj/src/main/java/org/telegram/larp/LarpCollection.java
+@@ -0,0 +1,133 @@
++package org.telegram.larp;
++
++import android.content.Context;
++import android.content.SharedPreferences;
++
++import org.telegram.messenger.ApplicationLoader;
++
++import java.util.Calendar;
++import java.util.HashSet;
++import java.util.Random;
++
++/**
++ * FrostGram Collection: a small offline game. Own currency (snowflakes), advent calendar and
++ * collectible items. Everything lives only on this device and has nothing to do with Telegram
++ * Stars, Telegram gifts or any real NFT.
++ */
++public class LarpCollection {
++
++    public static final int YEAR = 2026;
++
++    public static final class Item {
++        public final int id;
++        public final String emoji;
++        public final String name;
++        public final String rarity;
++        public final int price;
++        public final String blurb;
++
++        Item(int id, String emoji, String name, String rarity, int price, String blurb) {
++            this.id = id;
++            this.emoji = emoji;
++            this.name = name;
++            this.rarity = rarity;
++            this.price = price;
++            this.blurb = blurb;
++        }
++    }
++
++    public static final Item[] ITEMS = {
++            new Item(0, "\u2744\uFE0F", "Хрустальная снежинка", "Обычный", 60, "Первая снежинка сезона. Каждая в мире неповторима."),
++            new Item(1, "\uD83C\uDF84", "Ёлочный шар «Иней»", "Обычный", 90, "Покрыт тонким узором мороза, звенит от прикосновения."),
++            new Item(2, "\uD83E\uDD8A", "Зимний лис", "Редкий", 120, "Белая шубка, чёрные лапки. Появляется только в метель."),
++            new Item(3, "\uD83E\uDD89", "Полярная сова", "Редкий", 150, "Охраняет самую длинную ночь года."),
++            new Item(4, "\uD83D\uDC51", "Ледяная корона", "Эпический", 200, "Не тает даже у камина."),
++            new Item(5, "\uD83C\uDF0C", "Северное сияние", "Эпический", 250, "Кусочек неба, пойманный в стеклянную сферу."),
++            new Item(6, "\uD83D\uDC09", "Снежный дракон", "Легендарный", 300, "Дышит позёмкой и спит под сугробами тысячу лет."),
++            new Item(7, "\uD83D\uDC8E", "Кристалл вечного льда", "Мифический", 400, "Самая редкая вещь коллекции FrostGram."),
++    };
++
++    private static final String FILE = "frost_collection";
++
++    private static SharedPreferences prefs() {
++        return ApplicationLoader.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE);
++    }
++
++    public static int balance() {
++        return prefs().getInt("balance", 0);
++    }
++
++    // ---- advent calendar ----
++
++    public static int reward(int day) {
++        int value = 10 + day * 2;
++        if (day == 24 || day == 25 || day == 31) {
++            value *= 3;
++        }
++        return value;
++    }
++
++    public static boolean isClaimed(int day) {
++        return new HashSet<>(prefs().getStringSet("claimed", new HashSet<>())).contains(String.valueOf(day));
++    }
++
++    public static boolean isOpen(int day) {
++        Calendar c = Calendar.getInstance();
++        int year = c.get(Calendar.YEAR);
++        if (year > YEAR) {
++            return true;
++        }
++        return year == YEAR && c.get(Calendar.MONTH) == Calendar.DECEMBER && c.get(Calendar.DAY_OF_MONTH) >= day;
++    }
++
++    public static int claimedCount() {
++        return prefs().getStringSet("claimed", new HashSet<>()).size();
++    }
++
++    /** Returns the reward, or -1 when the day is closed or already claimed. */
++    public static int claim(int day) {
++        if (day < 1 || day > 31 || !isOpen(day) || isClaimed(day)) {
++            return -1;
++        }
++        HashSet<String> set = new HashSet<>(prefs().getStringSet("claimed", new HashSet<>()));
++        set.add(String.valueOf(day));
++        int reward = reward(day);
++        prefs().edit().putStringSet("claimed", set).putInt("balance", balance() + reward).apply();
++        return reward;
++    }
++
++    // ---- shop ----
++
++    public static boolean owns(int itemId) {
++        return prefs().getInt("serial." + itemId, 0) > 0;
++    }
++
++    public static int serial(int itemId) {
++        return prefs().getInt("serial." + itemId, 0);
++    }
++
++    public static int ownedCount() {
++        int count = 0;
++        for (Item item : ITEMS) {
++            if (owns(item.id)) {
++                count++;
++            }
++        }
++        return count;
++    }
++
++    /** Returns true if the item was bought. */
++    public static boolean buy(int itemId) {
++        if (itemId < 0 || itemId >= ITEMS.length || owns(itemId)) {
++            return false;
++        }
++        Item item = ITEMS[itemId];
++        int balance = balance();
++        if (balance < item.price) {
++            return false;
++        }
++        int serial = new Random().nextInt(999) + 1;
++        prefs().edit().putInt("balance", balance - item.price).putInt("serial." + itemId, serial).apply();
++        return true;
++    }
++}
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/LarpCollectionActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/LarpCollectionActivity.java
+new file mode 100644
+index 0000000..da5eb9b
+--- /dev/null
++++ b/TMessagesProj/src/main/java/org/telegram/ui/LarpCollectionActivity.java
+@@ -0,0 +1,104 @@
++package org.telegram.ui;
++
++import android.view.View;
++import android.widget.Toast;
++
++import org.telegram.larp.LarpCollection;
++import org.telegram.ui.ActionBar.AlertDialog;
++import org.telegram.ui.Components.UItem;
++import org.telegram.ui.Components.UniversalAdapter;
++import org.telegram.ui.Components.UniversalFragment;
++
++import java.util.ArrayList;
++
++/** "FrostGram Collection": own currency, advent calendar and collectible items. Offline only. */
++public class LarpCollectionActivity extends UniversalFragment {
++
++    private static final int ID_BALANCE = 1;
++    private static final int ID_DAY = 100;   // 101..131
++    private static final int ID_ITEM = 200;  // 200..207
++
++    @Override
++    protected CharSequence getTitle() {
++        return "Коллекция FrostGram";
++    }
++
++    @Override
++    protected void fillItems(ArrayList<UItem> items, UniversalAdapter adapter) {
++        items.add(UItem.asHeader("Баланс"));
++        items.add(UItem.asButton(ID_BALANCE, "Снежинки", LarpCollection.balance() + " \u2744"));
++        items.add(UItem.asShadow("Это игра внутри FrostGram. Снежинки, предметы и их номера существуют только на этом телефоне и не связаны со Stars, подарками или NFT Telegram."));
++
++        items.add(UItem.asHeader("Адвент-календарь до Нового года"));
++        for (int day = 1; day <= 31; day++) {
++            String value;
++            if (LarpCollection.isClaimed(day)) {
++                value = "\u2713 получено";
++            } else if (LarpCollection.isOpen(day)) {
++                value = "+" + LarpCollection.reward(day) + " \u2744 \u2014 забрать";
++            } else {
++                value = "\uD83D\uDD12 откроется " + day + " дек.";
++            }
++            items.add(UItem.asButton(ID_DAY + day, day + " декабря", value));
++        }
++        items.add(UItem.asShadow("Получено дней: " + LarpCollection.claimedCount() + " из 31. 24, 25 и 31 декабря награда тройная. Открытие дня идёт по дате на телефоне."));
++
++        items.add(UItem.asHeader("Магазин коллекции"));
++        for (LarpCollection.Item item : LarpCollection.ITEMS) {
++            String value = LarpCollection.owns(item.id)
++                    ? "\u2713 \u2116 " + LarpCollection.serial(item.id)
++                    : item.price + " \u2744";
++            items.add(UItem.asButton(ID_ITEM + item.id, item.emoji + " " + item.name + " (" + item.rarity + ")", value));
++        }
++        items.add(UItem.asShadow("В коллекции: " + LarpCollection.ownedCount() + " из " + LarpCollection.ITEMS.length + ". Нажми на предмет, чтобы посмотреть или купить."));
++    }
++
++    @Override
++    protected void onClick(UItem item, View view, int position, float x, float y) {
++        if (getParentActivity() == null) {
++            return;
++        }
++        if (item.id == ID_BALANCE) {
++            Toast.makeText(getParentActivity(), "Снежинки приходят из адвент-календаря", Toast.LENGTH_SHORT).show();
++        } else if (item.id > ID_DAY && item.id <= ID_DAY + 31) {
++            int day = item.id - ID_DAY;
++            int reward = LarpCollection.claim(day);
++            if (reward > 0) {
++                Toast.makeText(getParentActivity(), "+" + reward + " \u2744", Toast.LENGTH_SHORT).show();
++                listView.adapter.update(true);
++            } else if (LarpCollection.isClaimed(day)) {
++                Toast.makeText(getParentActivity(), "Этот день уже получен", Toast.LENGTH_SHORT).show();
++            } else {
++                Toast.makeText(getParentActivity(), "Этот день ещё не наступил", Toast.LENGTH_SHORT).show();
++            }
++        } else if (item.id >= ID_ITEM && item.id < ID_ITEM + LarpCollection.ITEMS.length) {
++            showItem(LarpCollection.ITEMS[item.id - ID_ITEM]);
++        }
++    }
++
++    @Override
++    protected boolean onLongClick(UItem item, View view, int position, float x, float y) {
++        return false;
++    }
++
++    private void showItem(LarpCollection.Item item) {
++        AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
++        builder.setTitle(item.emoji + " " + item.name);
++        if (LarpCollection.owns(item.id)) {
++            builder.setMessage(item.rarity + " \u00B7 \u2116 " + LarpCollection.serial(item.id) + " из 999\n\n" + item.blurb + "\n\nУже в твоей коллекции.");
++            builder.setPositiveButton("Закрыть", null);
++        } else {
++            builder.setMessage(item.rarity + " \u00B7 цена " + item.price + " \u2744\n\n" + item.blurb);
++            builder.setPositiveButton("Купить", (dialog, which) -> {
++                if (LarpCollection.buy(item.id)) {
++                    Toast.makeText(getParentActivity(), "Куплено: " + item.name, Toast.LENGTH_SHORT).show();
++                    listView.adapter.update(true);
++                } else {
++                    Toast.makeText(getParentActivity(), "Не хватает снежинок", Toast.LENGTH_SHORT).show();
++                }
++            });
++            builder.setNegativeButton("Отмена", null);
++        }
++        showDialog(builder.create());
++    }
++}
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/LarpSettingsActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/LarpSettingsActivity.java
+index 0a1092f..5f7f8bf 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/LarpSettingsActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/LarpSettingsActivity.java
+@@ -6,6 +6,7 @@ import android.view.View;
+ import android.widget.EditText;
+ import android.widget.FrameLayout;
+ 
++import org.telegram.larp.LarpCollection;
+ import org.telegram.larp.LarpPrefs;
+ import org.telegram.messenger.AndroidUtilities;
+ import org.telegram.ui.ActionBar.AlertDialog;
+@@ -21,6 +22,7 @@ public class LarpSettingsActivity extends UniversalFragment {
+     private static final int ID_AUTOREPLY_SWITCH = 1;
+     private static final int ID_AUTOREPLY_TEXT = 2;
+     private static final int ID_AUTOREPLY_COOLDOWN = 3;
++    private static final int ID_COLLECTION = 4;
+ 
+     private static final int[] COOLDOWNS = {15, 60, 180, 720};
+ 
+@@ -31,6 +33,9 @@ public class LarpSettingsActivity extends UniversalFragment {
+ 
+     @Override
+     protected void fillItems(ArrayList<UItem> items, UniversalAdapter adapter) {
++        items.add(UItem.asHeader("Игра"));
++        items.add(UItem.asButton(ID_COLLECTION, "\u2744 Коллекция FrostGram", LarpCollection.balance() + " \u2744"));
++        items.add(UItem.asShadow("Адвент-календарь, свои снежинки и коллекционные предметы. Это игра только на твоём телефоне."));
+         items.add(UItem.asHeader("Автоответ"));
+         items.add(UItem.asSwitch(ID_AUTOREPLY_SWITCH, "Включить автоответ").setChecked(LarpPrefs.autoReplyEnabled()));
+         items.add(UItem.asButton(ID_AUTOREPLY_TEXT, "Текст ответа", LarpPrefs.autoReplyText()));
+@@ -41,6 +46,9 @@ public class LarpSettingsActivity extends UniversalFragment {
+     @Override
+     protected void onClick(UItem item, View view, int position, float x, float y) {
+         switch (item.id) {
++            case ID_COLLECTION:
++                presentFragment(new LarpCollectionActivity());
++                return;
+             case ID_AUTOREPLY_SWITCH:
+                 LarpPrefs.setAutoReplyEnabled(!LarpPrefs.autoReplyEnabled());
+                 break;
