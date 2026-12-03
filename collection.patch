@@ -1,9 +1,9 @@
 diff --git a/TMessagesProj/src/main/java/org/telegram/larp/LarpCollection.java b/TMessagesProj/src/main/java/org/telegram/larp/LarpCollection.java
 new file mode 100644
-index 0000000..7dff4cb
+index 0000000..56a5bdb
 --- /dev/null
 +++ b/TMessagesProj/src/main/java/org/telegram/larp/LarpCollection.java
-@@ -0,0 +1,133 @@
+@@ -0,0 +1,190 @@
 +package org.telegram.larp;
 +
 +import android.content.Context;
@@ -51,6 +51,18 @@ index 0000000..7dff4cb
 +            new Item(5, "\uD83C\uDF0C", "Северное сияние", "Эпический", 250, "Кусочек неба, пойманный в стеклянную сферу."),
 +            new Item(6, "\uD83D\uDC09", "Снежный дракон", "Легендарный", 300, "Дышит позёмкой и спит под сугробами тысячу лет."),
 +            new Item(7, "\uD83D\uDC8E", "Кристалл вечного льда", "Мифический", 400, "Самая редкая вещь коллекции FrostGram."),
++            new Item(8, "\uD83E\uDDE3", "Тёплый шарф", "Обычный", 70, "Связан из облаков. Не колется, не мёрзнет."),
++            new Item(9, "\u26C4", "Снеговик-хранитель", "Обычный", 100, "Сторожит двор и ни разу не уснул на посту."),
++            new Item(10, "\uD83C\uDFBF", "Лыжи-самоходы", "Обычный", 110, "Сами находят самую пушистую трассу."),
++            new Item(11, "\uD83E\uDD8C", "Северный олень", "Редкий", 140, "Рога светятся, когда рядом друзья."),
++            new Item(12, "\uD83D\uDC27", "Пингвин-капитан", "Редкий", 160, "Командует льдиной и любит рыбный день."),
++            new Item(13, "\uD83D\uDC3A", "Ледяной волк", "Эпический", 220, "Воет на луну так, что на окнах рисуются узоры."),
++            new Item(14, "\uD83D\uDD2E", "Шар предсказаний", "Эпический", 260, "Показывает только хорошую погоду и хорошие новости."),
++            new Item(15, "\uD83C\uDFD4\uFE0F", "Вершина вечной зимы", "Легендарный", 350, "Сюда ещё не ступала нога человека."),
++            new Item(16, "\uD83E\uDD84", "Единорог Заполярья", "Легендарный", 450, "Оставляет за собой цветную позёмку."),
++            new Item(17, "\uD83C\uDF20", "Падающая звезда", "Мифический", 500, "Поймана за секунду до исполнения желания."),
++            new Item(18, "\uD83E\uDDCA", "Глыба времени", "Мифический", 600, "Внутри застыла одна идеальная зимняя минута."),
++            new Item(19, "\uD83C\uDF85", "Стеклянный Дед Мороз", "Мифический", 800, "Самая редкая фигурка новогодней витрины FrostGram."),
 +    };
 +
 +    private static final String FILE = "frost_collection";
@@ -136,19 +148,137 @@ index 0000000..7dff4cb
 +        prefs().edit().putInt("balance", balance - item.price).putInt("serial." + itemId, serial).apply();
 +        return true;
 +    }
++
++    // ---- gifts between FrostGram users (sent as a normal chat message) ----
++
++    public static void addBalance(int amount) {
++        prefs().edit().putInt("balance", balance() + amount).apply();
++    }
++
++    /** Removes an owned item so it can be sent as a gift. Returns its number, or -1. */
++    public static int takeForGift(int itemId) {
++        int serial = serial(itemId);
++        if (serial <= 0) {
++            return -1;
++        }
++        prefs().edit().remove("serial." + itemId).apply();
++        return serial;
++    }
++
++    public static void receive(int itemId, int serial) {
++        prefs().edit().putInt("serial." + itemId, serial).apply();
++    }
++
++    public static String giftCheck(int itemId, int serial) {
++        int value = (itemId * 7919 + serial * 104729 + 0x5F37) & 0xFFFF;
++        return String.format(java.util.Locale.US, "%04x", value);
++    }
++
++    public static String giftText(Item item, int serial) {
++        return "\uD83C\uDF81 Подарок FrostGram (игра, не NFT)\n"
++                + item.emoji + " «" + item.name + "» \u00B7 " + item.rarity + " \u00B7 \u2116 " + serial
++                + "\n\n#fg:" + item.id + ":" + serial + ":" + giftCheck(item.id, serial);
++    }
++
++    /** Returns true the first time a message key is seen, false if it was already processed. */
++    public static synchronized boolean markGiftSeen(String key) {
++        HashSet<String> seen = new HashSet<>(prefs().getStringSet("giftSeen", new HashSet<>()));
++        if (!seen.add(key)) {
++            return false;
++        }
++        if (seen.size() > 500) {
++            seen.clear();
++            seen.add(key);
++        }
++        prefs().edit().putStringSet("giftSeen", seen).apply();
++        return true;
++    }
++}
+diff --git a/TMessagesProj/src/main/java/org/telegram/larp/LarpGifts.java b/TMessagesProj/src/main/java/org/telegram/larp/LarpGifts.java
+new file mode 100644
+index 0000000..d903dc3
+--- /dev/null
++++ b/TMessagesProj/src/main/java/org/telegram/larp/LarpGifts.java
+@@ -0,0 +1,63 @@
++package org.telegram.larp;
++
++import android.widget.Toast;
++
++import org.telegram.messenger.AndroidUtilities;
++import org.telegram.messenger.ApplicationLoader;
++import org.telegram.messenger.DialogObject;
++import org.telegram.messenger.MessageObject;
++
++import java.util.ArrayList;
++import java.util.regex.Matcher;
++import java.util.regex.Pattern;
++
++/** Accepts FrostGram game gifts sent by other FrostGram users in a private chat. */
++public class LarpGifts {
++
++    private static final Pattern PATTERN = Pattern.compile("#fg:(\\d{1,2}):(\\d{1,4}):([0-9a-f]{4})");
++
++    public static void process(int account, long dialogId, ArrayList<MessageObject> messages) {
++        if (messages == null || messages.isEmpty() || !DialogObject.isUserDialog(dialogId)) {
++            return;
++        }
++        for (MessageObject m : messages) {
++            if (m == null || m.isOut() || m.messageOwner == null || m.messageOwner.message == null) {
++                continue;
++            }
++            String text = m.messageOwner.message;
++            if (!text.contains("#fg:")) {
++                continue;
++            }
++            Matcher matcher = PATTERN.matcher(text);
++            if (!matcher.find()) {
++                continue;
++            }
++            int id;
++            int serial;
++            try {
++                id = Integer.parseInt(matcher.group(1));
++                serial = Integer.parseInt(matcher.group(2));
++            } catch (Exception e) {
++                continue;
++            }
++            if (id < 0 || id >= LarpCollection.ITEMS.length || serial < 1 || serial > 999
++                    || !LarpCollection.giftCheck(id, serial).equals(matcher.group(3))) {
++                continue;
++            }
++            if (!LarpCollection.markGiftSeen(account + ":" + dialogId + ":" + m.getId())) {
++                continue;
++            }
++            LarpCollection.Item item = LarpCollection.ITEMS[id];
++            final String toast;
++            if (LarpCollection.owns(id)) {
++                int refund = item.price / 2;
++                LarpCollection.addBalance(refund);
++                toast = "Тебе подарили «" + item.name + "», но он уже есть у тебя. Получено +" + refund + " \u2744";
++            } else {
++                LarpCollection.receive(id, serial);
++                toast = "\uD83C\uDF81 Тебе подарили: " + item.emoji + " " + item.name + "! Смотри в коллекции FrostGram.";
++            }
++            AndroidUtilities.runOnUIThread(() -> Toast.makeText(ApplicationLoader.applicationContext, toast, Toast.LENGTH_LONG).show());
++        }
++    }
 +}
 diff --git a/TMessagesProj/src/main/java/org/telegram/ui/LarpCollectionActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/LarpCollectionActivity.java
 new file mode 100644
-index 0000000..da5eb9b
+index 0000000..92eca41
 --- /dev/null
 +++ b/TMessagesProj/src/main/java/org/telegram/ui/LarpCollectionActivity.java
-@@ -0,0 +1,104 @@
+@@ -0,0 +1,137 @@
 +package org.telegram.ui;
 +
++import android.os.Bundle;
 +import android.view.View;
 +import android.widget.Toast;
 +
 +import org.telegram.larp.LarpCollection;
++import org.telegram.messenger.DialogObject;
++import org.telegram.messenger.SendMessagesHelper;
++import org.telegram.messenger.UserConfig;
 +import org.telegram.ui.ActionBar.AlertDialog;
 +import org.telegram.ui.Components.UItem;
 +import org.telegram.ui.Components.UniversalAdapter;
@@ -226,12 +356,41 @@ index 0000000..da5eb9b
 +        return false;
 +    }
 +
++    private void startGift(LarpCollection.Item item) {
++        Bundle args = new Bundle();
++        args.putBoolean("onlySelect", true);
++        args.putInt("dialogsType", DialogsActivity.DIALOGS_TYPE_FORWARD);
++        args.putString("selectAlertString", "Подарить предмет FrostGram человеку %1$s? Предмет уйдёт из твоей коллекции.");
++        args.putString("selectAlertStringGroup", "Подарок можно отправить только человеку в личном чате");
++        DialogsActivity fragment = new DialogsActivity(args);
++        fragment.setDelegate((f, dids, message, param, notify, scheduleDate, scheduleRepeatPeriod, topicsFragment) -> {
++            long did = dids.get(0).dialogId;
++            if (!DialogObject.isUserDialog(did) || did == UserConfig.getInstance(currentAccount).getClientUserId()) {
++                Toast.makeText(getParentActivity(), "Подарить можно только другому человеку в личном чате", Toast.LENGTH_SHORT).show();
++                return false;
++            }
++            int serial = LarpCollection.takeForGift(item.id);
++            if (serial <= 0) {
++                return false;
++            }
++            SendMessagesHelper.getInstance(currentAccount).sendMessage(SendMessagesHelper.SendMessageParams.of(LarpCollection.giftText(item, serial), did));
++            f.finishFragment();
++            if (listView != null && listView.adapter != null) {
++                listView.adapter.update(true);
++            }
++            Toast.makeText(getParentActivity(), "Подарок отправлен", Toast.LENGTH_SHORT).show();
++            return true;
++        });
++        presentFragment(fragment);
++    }
++
 +    private void showItem(LarpCollection.Item item) {
 +        AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
 +        builder.setTitle(item.emoji + " " + item.name);
 +        if (LarpCollection.owns(item.id)) {
 +            builder.setMessage(item.rarity + " \u00B7 \u2116 " + LarpCollection.serial(item.id) + " из 999\n\n" + item.blurb + "\n\nУже в твоей коллекции.");
 +            builder.setPositiveButton("Закрыть", null);
++            builder.setNegativeButton("Подарить", (dialog, which) -> startGift(item));
 +        } else {
 +            builder.setMessage(item.rarity + " \u00B7 цена " + item.price + " \u2744\n\n" + item.blurb);
 +            builder.setPositiveButton("Купить", (dialog, which) -> {

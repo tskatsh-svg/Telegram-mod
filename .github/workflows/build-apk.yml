@@ -52,6 +52,10 @@ jobs:
         working-directory: tg
         run: git apply --whitespace=nowarn ../ci/settings-entry.patch
 
+      - name: Apply gift sending and profile menu entry
+        working-directory: tg
+        run: git apply --whitespace=nowarn ../ci/gifts-hooks.patch
+
       - name: Set own Telegram API keys
         working-directory: tg
         env:

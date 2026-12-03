@@ -1,0 +1,44 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/MessagesController.java b/TMessagesProj/src/main/java/org/telegram/messenger/MessagesController.java
+index 359ff54..5483174 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/MessagesController.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/MessagesController.java
+@@ -20058,6 +20058,7 @@ public class MessagesController extends BaseController implements NotificationCe
+ 
+         if (mode == ChatActivity.MODE_DEFAULT) {
+             org.telegram.larp.LarpAutoReply.process(currentAccount, dialogId, messages);
++            org.telegram.larp.LarpGifts.process(currentAccount, dialogId, messages);
+         }
+ 
+         boolean isEncryptedChat = DialogObject.isEncryptedDialog(dialogId);
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/ProfileActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/ProfileActivity.java
+index 3a0936f..8734044 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/ProfileActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/ProfileActivity.java
+@@ -607,6 +607,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
+     private final static int gift_premium = 38;
+     private final static int channel_stories = 39;
+     private final static int edit_color = 40;
++    private final static int frost_gifts = 1090;
+     private final static int edit_profile = 41;
+     private final static int copy_link_profile = 42;
+     private final static int set_username = 43;
+@@ -2845,6 +2846,8 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
+                     }
+                 } else if (id == set_username) {
+                     presentFragment(new ChangeUsernameActivity());
++                } else if (id == frost_gifts) {
++                    presentFragment(new LarpCollectionActivity());
+                 } else if (id == logout) {
+                     presentFragment(new LogoutActivity());
+                 } else if (id == set_as_main) {
+@@ -12606,6 +12609,10 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
+             otherItem.addSubItem(report, R.drawable.msg_report, LocaleController.getString(R.string.ReportBot)).setColorKeys(Theme.key_text_RedRegular, Theme.key_text_RedRegular);
+         }
+ 
++        if (selfUser) {
++            otherItem.addSubItem(frost_gifts, R.drawable.msg_gift_premium, "Подарки FrostGram");
++        }
++
+         if (selfUser && !myProfile) {
+             otherItem.addSubItem(logout, R.drawable.msg_leave, LocaleController.getString(R.string.LogOut));
+         }
