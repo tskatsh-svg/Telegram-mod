@@ -56,6 +56,10 @@ jobs:
         working-directory: tg
         run: git apply --whitespace=nowarn ../ci/gifts-hooks.patch
 
+      - name: Apply FrostGram settings, profile items, screenshot lock
+        working-directory: tg
+        run: git apply --whitespace=nowarn ../ci/frost2.patch
+
       - name: Set own Telegram API keys
         working-directory: tg
         env:

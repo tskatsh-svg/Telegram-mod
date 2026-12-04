@@ -1,0 +1,206 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/larp/LarpCollection.java b/TMessagesProj/src/main/java/org/telegram/larp/LarpCollection.java
+index e0f4ab6..151ebef 100644
+--- a/TMessagesProj/src/main/java/org/telegram/larp/LarpCollection.java
++++ b/TMessagesProj/src/main/java/org/telegram/larp/LarpCollection.java
+@@ -60,6 +60,20 @@ public class LarpCollection {
+             new Item(20, "\uD83C\uDF6C", "Ледяной леденец", "Обычный", 30, "Сладкий, как первый снег. Самый доступный предмет коллекции."),
+     };
+ 
++    /** One line for the profile: emoji + serial of every owned item. */
++    public static String ownedLine() {
++        StringBuilder sb = new StringBuilder();
++        for (Item item : ITEMS) {
++            if (owns(item.id)) {
++                if (sb.length() > 0) {
++                    sb.append("  ");
++                }
++                sb.append(item.emoji).append(" \u2116").append(serial(item.id));
++            }
++        }
++        return sb.toString();
++    }
++
+     private static final String FILE = "frost_collection";
+ 
+     private static SharedPreferences prefs() {
+diff --git a/TMessagesProj/src/main/java/org/telegram/larp/LarpPrefs.java b/TMessagesProj/src/main/java/org/telegram/larp/LarpPrefs.java
+index 2ed1936..941a29f 100644
+--- a/TMessagesProj/src/main/java/org/telegram/larp/LarpPrefs.java
++++ b/TMessagesProj/src/main/java/org/telegram/larp/LarpPrefs.java
+@@ -22,6 +22,37 @@ public class LarpPrefs {
+         return prefs().getBoolean("history.trackEdits", true);
+     }
+ 
++    public static boolean snowEnabled() {
++        return prefs().getBoolean("ui.snow", true);
++    }
++
++    public static boolean blockScreenshots() {
++        return prefs().getBoolean("privacy.noScreenshots", false);
++    }
++
++    public static boolean profileItems() {
++        return prefs().getBoolean("ui.profileItems", true);
++    }
++
++    public static void applyScreenshotFlag(android.app.Activity activity) {
++        if (activity == null || activity.getWindow() == null) {
++            return;
++        }
++        if (blockScreenshots()) {
++            activity.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
++        } else {
++            activity.getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
++        }
++    }
++
++    public static boolean flag(String key, boolean def) {
++        return prefs().getBoolean(key, def);
++    }
++
++    public static void setFlag(String key, boolean value) {
++        prefs().edit().putBoolean(key, value).apply();
++    }
++
+     public static boolean autoReplyEnabled() {
+         return prefs().getBoolean("autoreply.enabled", false);
+     }
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/ActionBar/Theme.java b/TMessagesProj/src/main/java/org/telegram/ui/ActionBar/Theme.java
+index ff0dc6d..8fdffb1 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/ActionBar/Theme.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/ActionBar/Theme.java
+@@ -4229,7 +4229,7 @@ public class Theme {
+     }
+ 
+     public static boolean canStartHolidayAnimation() {
+-        return true;
++        return org.telegram.larp.LarpPrefs.snowEnabled();
+     }
+ 
+     public static int getEventType() {
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/LarpSettingsActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/LarpSettingsActivity.java
+index 5f7f8bf..dcca572 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/LarpSettingsActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/LarpSettingsActivity.java
+@@ -24,15 +24,29 @@ public class LarpSettingsActivity extends UniversalFragment {
+     private static final int ID_AUTOREPLY_COOLDOWN = 3;
+     private static final int ID_COLLECTION = 4;
+ 
++    private static final int ID_FLAG = 10; // 10.. = FLAGS index
++    private static final String[][] FLAGS = {
++            {"history.keepDeleted", "Сохранять удалённые сообщения", "1"},
++            {"history.trackEdits", "Запоминать историю правок", "1"},
++            {"ui.snow", "Анимированный снег", "1"},
++            {"ui.profileItems", "Мои предметы в профиле", "1"},
++            {"privacy.noScreenshots", "Запретить скриншоты на этом телефоне", "0"},
++    };
++
+     private static final int[] COOLDOWNS = {15, 60, 180, 720};
+ 
+     @Override
+     protected CharSequence getTitle() {
+-        return "Larp";
++        return "FrostGram";
+     }
+ 
+     @Override
+     protected void fillItems(ArrayList<UItem> items, UniversalAdapter adapter) {
++        items.add(UItem.asHeader("Функции"));
++        for (int i = 0; i < FLAGS.length; i++) {
++            items.add(UItem.asSwitch(ID_FLAG + i, FLAGS[i][1]).setChecked(LarpPrefs.flag(FLAGS[i][0], "1".equals(FLAGS[i][2]))));
++        }
++        items.add(UItem.asShadow("Удалённые остаются в чате с пометкой, правки видны в меню сообщения. Запрет скриншотов действует только на твоём телефоне: чужой телефон мод не контролирует. Снег применяется после перезапуска приложения."));
+         items.add(UItem.asHeader("Игра"));
+         items.add(UItem.asButton(ID_COLLECTION, "\u2744 Коллекция FrostGram", LarpCollection.balance() + " \u2744"));
+         items.add(UItem.asShadow("Адвент-календарь, свои снежинки и коллекционные предметы. Это игра только на твоём телефоне."));
+@@ -45,6 +59,15 @@ public class LarpSettingsActivity extends UniversalFragment {
+ 
+     @Override
+     protected void onClick(UItem item, View view, int position, float x, float y) {
++        if (item.id >= ID_FLAG && item.id < ID_FLAG + FLAGS.length) {
++            String[] f = FLAGS[item.id - ID_FLAG];
++            LarpPrefs.setFlag(f[0], !LarpPrefs.flag(f[0], "1".equals(f[2])));
++            if (getParentActivity() != null) {
++                LarpPrefs.applyScreenshotFlag(getParentActivity());
++            }
++            listView.adapter.update(true);
++            return;
++        }
+         switch (item.id) {
+             case ID_COLLECTION:
+                 presentFragment(new LarpCollectionActivity());
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java
+index 52638cf..d2a18db 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java
+@@ -427,6 +427,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
+             if (intent != null && intent.getAction() != null) {
+                 if (Intent.ACTION_SEND.equals(intent.getAction()) || Intent.ACTION_SEND_MULTIPLE.equals(intent.getAction())) {
+                     super.onCreate(savedInstanceState);
++        org.telegram.larp.LarpPrefs.applyScreenshotFlag(this);
+                     finish();
+                     return;
+                 } else if (Intent.ACTION_VIEW.equals(intent.getAction())) {
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/ProfileActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/ProfileActivity.java
+index 8734044..b264ab3 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/ProfileActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/ProfileActivity.java
+@@ -677,6 +677,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
+     private int notificationsDividerRow;
+     private int notificationsRow;
+     private int bizHoursRow;
++    private int frostRow = -1;
+     private int bizLocationRow;
+     private int notificationsSimpleRow;
+     private int infoStartRow, infoEndRow;
+@@ -10848,6 +10849,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
+         numberSectionRow = -1;
+         numberRow = -1;
+         birthdayRow = -1;
++        frostRow = -1;
+         setUsernameRow = -1;
+         bioRow = -1;
+         channelRow = -1;
+@@ -11112,6 +11114,9 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
+                 if (user != null && username != null) {
+                     usernameRow = rowCount++;
+                 }
++                if (myProfile && org.telegram.larp.LarpPrefs.profileItems() && org.telegram.larp.LarpCollection.ownedCount() > 0) {
++                    frostRow = rowCount++;
++                }
+                 if (userInfo != null) {
+                     if (userInfo.birthday != null) {
+                         birthdayRow = rowCount++;
+@@ -13670,7 +13675,9 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
+                     TextDetailCell detailCell = (TextDetailCell) holder.itemView;
+                     boolean containsQr = false;
+                     boolean containsGift = false;
+-                    if (position == birthdayRow) {
++                    if (position == frostRow) {
++                        detailCell.setTextAndValue(org.telegram.larp.LarpCollection.ownedLine(), "Коллекция FrostGram (игра, не NFT и не подарки Telegram)", false);
++                    } else if (position == birthdayRow) {
+                         TLRPC.UserFull userFull = getMessagesController().getUserFull(userId);
+                         if (userFull != null && userFull.birthday != null) {
+                             final boolean today = BirthdayController.isToday(userFull);
+@@ -14563,7 +14570,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
+             if (position == infoHeaderRow || position == membersHeaderRow || position == settingsSectionRow2 ||
+                     position == numberSectionRow || position == helpHeaderRow || position == debugHeaderRow || position == botPermissionsHeader) {
+                 return VIEW_TYPE_HEADER;
+-            } else if (position == phoneRow || position == locationRow || position == numberRow || position == birthdayRow) {
++            } else if (position == phoneRow || position == locationRow || position == numberRow || position == birthdayRow || position == frostRow) {
+                 return VIEW_TYPE_TEXT_DETAIL;
+             } else if (position == usernameRow || position == setUsernameRow) {
+                 return VIEW_TYPE_TEXT_DETAIL_MULTILINE;
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/SettingsActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/SettingsActivity.java
+index a73d5a2..b4b64c3 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/SettingsActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/SettingsActivity.java
+@@ -804,7 +804,7 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
+         items.add(SettingCell.Factory.of(8, IconBackgroundColors.CYAN.top, IconBackgroundColors.CYAN.bottom, R.drawable.settings_devices, getString(R.string.SettingsDevices), getString(R.string.SettingsDevicesInfo)));
+         items.add(SettingCell.Factory.of(9, IconBackgroundColors.ORANGE_DEEP.top, IconBackgroundColors.ORANGE_DEEP.bottom, R.drawable.settings_power, getString(R.string.SettingsPowerSaving), getString(R.string.SettingsPowerSavingInfo)));
+         items.add(SettingCell.Factory.of(10, IconBackgroundColors.PURPLE.top, IconBackgroundColors.PURPLE.bottom, R.drawable.settings_language, getString(R.string.SettingsLanguage), LocaleController.getCurrentLanguageName()));
+-        items.add(SettingCell.Factory.of(50, IconBackgroundColors.CYAN.top, IconBackgroundColors.CYAN.bottom, R.drawable.settings_folders, "FrostGram", "Коллекция, календарь, автоответ"));
++        items.add(SettingCell.Factory.of(50, IconBackgroundColors.CYAN.top, IconBackgroundColors.CYAN.bottom, R.drawable.settings_folders, "FrostGram", "Функции, коллекция, автоответ"));
+ 
+         items.add(UItem.asShadow(null));
+         if (!walletAbove && getMessagesController().config.walletAvailable.get()) {
