@@ -1,9 +1,9 @@
 diff --git a/TMessagesProj/src/main/java/org/telegram/larp/LarpCollection.java b/TMessagesProj/src/main/java/org/telegram/larp/LarpCollection.java
 new file mode 100644
-index 0000000..56a5bdb
+index 0000000..e0f4ab6
 --- /dev/null
 +++ b/TMessagesProj/src/main/java/org/telegram/larp/LarpCollection.java
-@@ -0,0 +1,190 @@
+@@ -0,0 +1,191 @@
 +package org.telegram.larp;
 +
 +import android.content.Context;
@@ -63,6 +63,7 @@ index 0000000..56a5bdb
 +            new Item(17, "\uD83C\uDF20", "Падающая звезда", "Мифический", 500, "Поймана за секунду до исполнения желания."),
 +            new Item(18, "\uD83E\uDDCA", "Глыба времени", "Мифический", 600, "Внутри застыла одна идеальная зимняя минута."),
 +            new Item(19, "\uD83C\uDF85", "Стеклянный Дед Мороз", "Мифический", 800, "Самая редкая фигурка новогодней витрины FrostGram."),
++            new Item(20, "\uD83C\uDF6C", "Ледяной леденец", "Обычный", 30, "Сладкий, как первый снег. Самый доступный предмет коллекции."),
 +    };
 +
 +    private static final String FILE = "frost_collection";
@@ -265,10 +266,10 @@ index 0000000..d903dc3
 +}
 diff --git a/TMessagesProj/src/main/java/org/telegram/ui/LarpCollectionActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/LarpCollectionActivity.java
 new file mode 100644
-index 0000000..92eca41
+index 0000000..83fd009
 --- /dev/null
 +++ b/TMessagesProj/src/main/java/org/telegram/ui/LarpCollectionActivity.java
-@@ -0,0 +1,137 @@
+@@ -0,0 +1,148 @@
 +package org.telegram.ui;
 +
 +import android.os.Bundle;
@@ -291,7 +292,7 @@ index 0000000..92eca41
 +
 +    private static final int ID_BALANCE = 1;
 +    private static final int ID_DAY = 100;   // 101..131
-+    private static final int ID_ITEM = 200;  // 200..207
++    private static final int ID_ITEM = 200;  // 200 + item id
 +
 +    @Override
 +    protected CharSequence getTitle() {
@@ -319,7 +320,9 @@ index 0000000..92eca41
 +        items.add(UItem.asShadow("Получено дней: " + LarpCollection.claimedCount() + " из 31. 24, 25 и 31 декабря награда тройная. Открытие дня идёт по дате на телефоне."));
 +
 +        items.add(UItem.asHeader("Магазин коллекции"));
-+        for (LarpCollection.Item item : LarpCollection.ITEMS) {
++        ArrayList<LarpCollection.Item> sorted = new ArrayList<>(java.util.Arrays.asList(LarpCollection.ITEMS));
++        java.util.Collections.sort(sorted, (a, b) -> a.price != b.price ? a.price - b.price : a.id - b.id);
++        for (LarpCollection.Item item : sorted) {
 +            String value = LarpCollection.owns(item.id)
 +                    ? "\u2713 \u2116 " + LarpCollection.serial(item.id)
 +                    : item.price + " \u2744";
@@ -387,6 +390,14 @@ index 0000000..92eca41
 +    private void showItem(LarpCollection.Item item) {
 +        AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
 +        builder.setTitle(item.emoji + " " + item.name);
++        android.widget.ImageView card = new android.widget.ImageView(getParentActivity());
++        int res = getParentActivity().getResources().getIdentifier("frost_card_" + item.id, "drawable", getParentActivity().getPackageName());
++        if (res != 0) {
++            card.setImageResource(res);
++        }
++        card.setAdjustViewBounds(true);
++        int pad = org.telegram.messenger.AndroidUtilities.dp(24);
++        card.setPadding(pad, org.telegram.messenger.AndroidUtilities.dp(8), pad, 0);
 +        if (LarpCollection.owns(item.id)) {
 +            builder.setMessage(item.rarity + " \u00B7 \u2116 " + LarpCollection.serial(item.id) + " из 999\n\n" + item.blurb + "\n\nУже в твоей коллекции.");
 +            builder.setPositiveButton("Закрыть", null);
@@ -403,6 +414,7 @@ index 0000000..92eca41
 +            });
 +            builder.setNegativeButton("Отмена", null);
 +        }
++        builder.setView(card);
 +        showDialog(builder.create());
 +    }
 +}
