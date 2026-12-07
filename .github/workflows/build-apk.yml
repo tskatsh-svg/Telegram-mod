@@ -60,6 +60,13 @@ jobs:
         working-directory: tg
         run: git apply --whitespace=nowarn ../ci/frost2.patch
 
+      - name: Use permanent signing key (if present)
+        run: |
+          if [ -f ci/frostgram.debug.keystore ]; then
+            mkdir -p ~/.android && cp ci/frostgram.debug.keystore ~/.android/debug.keystore
+            echo "Using permanent FrostGram signing key"
+          fi
+
       - name: Set own Telegram API keys
         working-directory: tg
         env:
