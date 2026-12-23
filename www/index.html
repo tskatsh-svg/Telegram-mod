@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#0d0e12">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data: blob:; connect-src 'self' blob:; worker-src 'self' blob:">
+<link rel="icon" href="data:,">
+<title>NextGen Editor</title>
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<div id="app">
+  <header>
+    <button id="btnProject" class="icon" aria-label="Проекты">☰</button>
+    <div id="title"><b id="pname"></b><small id="status"></small></div>
+    <button id="btnUndo" class="icon" aria-label="Отменить">↶</button>
+    <button id="btnRedo" class="icon" aria-label="Повторить">↷</button>
+    <button id="btnExport" class="primary">Экспорт</button>
+  </header>
+  <main id="stage"><div id="screen"><canvas id="preview"></canvas><canvas id="overlay"></canvas></div></main>
+  <div id="transport">
+    <button id="btnStart" class="icon" aria-label="В начало">⏮</button>
+    <button id="btnPlay" class="icon" aria-label="Играть">▶</button>
+    <span id="time"></span>
+    <button id="btnSplit" class="icon" aria-label="Разрезать">✂</button>
+    <button id="btnDup" class="icon" aria-label="Дублировать">⧉</button>
+    <button id="btnDel" class="icon" aria-label="Удалить">🗑</button>
+    <button id="btnZoomOut" class="icon" aria-label="Уменьшить шкалу">－</button>
+    <button id="btnZoomIn" class="icon" aria-label="Увеличить шкалу">＋</button>
+  </div>
+  <section id="timeline"><div id="tlInner"></div></section>
+  <section id="sheet" hidden><div id="sheetHead"><b id="sheetTitle"></b><button id="sheetClose" class="icon" aria-label="Закрыть">✕</button></div><div id="sheetBody"></div></section>
+  <nav id="tabs">
+    <button data-tab="add"><i>＋</i>Добавить</button>
+    <button data-tab="props"><i>⚙</i>Свойства</button>
+    <button data-tab="fx"><i>✦</i>Эффекты</button>
+    <button data-tab="mask"><i>✒</i>Маски</button>
+    <button data-tab="anim"><i>◆</i>Анимация</button>
+    <button data-tab="layer"><i>☷</i>Слой</button>
+  </nav>
+</div>
+<div id="toast" role="status"></div>
+<input id="file" type="file" multiple hidden>
+<script type="module" src="js/ui.js"></script>
+</body>
+</html>
